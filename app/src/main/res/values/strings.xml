@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aima  for gw</string>
+    <string name="no_vehicle">未导入车辆钥匙。把手机端提取的 vehicle.json 放到 /sdcard/aima_watch/vehicle.json 或点击下方导入。</string>
+    <string name="import_key">导入钥匙</string>
+    <string name="scan">扫描连接</string>
+    <string name="disconnect">断开</string>
+    <string name="not_connected">未连接</string>
+    <string name="connected">已连接</string>
+    <string name="connecting">连接中…</string>
+    <string name="beep">鸣笛寻车</string>
+    <string name="power_on">启动(上电)</string>
+    <string name="power_off">熄火(断电)</string>
+    <string name="lock">上锁(设防)</string>
+    <string name="unlock">解锁(撤防)</string>
+    <string name="seat">开座垫</string>
+    <string name="query">查询状态</string>
+    <string name="auto_proximity">靠近解锁/远离上锁</string>
+    <string name="auto_on">感应已开启</string>
+    <string name="auto_off">感应已关闭</string>
+    <string name="success">成功</string>
+    <string name="failed">失败</string>
+    <string name="key_imported">钥匙已导入</string>
+    <string name="key_invalid">钥匙格式错误</string>
+    <string name="tile_desc_2x1">电动车状态卡片（2×1 模块化）</string>
+    <string name="tile_desc_2x2">电动车三段控车条（2×2 模块化）</string>
+    <string name="tile_desc_2x2_hero">电动车车图控车卡（2×2 模块化）</string>
+</resources>

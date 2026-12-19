@@ -1,0 +1,154 @@
+package com.watchbetter.aimawatch
+
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
+
+/**
+ * 靠近自动解锁 / 上下电设置（每车独立存储）。
+ * mode: 0=全天  1=定时（按周一~周日 7 天各自时段生效，非时段 0 功耗休眠）
+ * scanStrength: 0=省电(8s/LOW_POWER)  1=均衡(4s/BALANCED)  2=灵敏(2s/LOW_LATENCY)
+ * Slot.daysMask: 7 位掩码，bit0=周一 .. bit6=周日，默认 0b1111111（每天）
+ */
+data class ProximityConfig(
+    var enabled: Boolean = false,
+    var nearRssi: Int = -68,
+    var farRssi: Int = -84,
+    var intervalMs: Int = 4000,
+    var scanStrength: Int = 1,
+    var mode: Int = 0,
+    var slots: MutableList<Slot> = mutableListOf()
+) {
+    data class Slot(
+        var start: String,
+        var end: String,
+        var daysMask: Int = ALL_DAYS
+    )
+
+    fun effectiveIntervalMs(): Long = when (scanStrength) {
+        0 -> 8000L
+        2 -> 2000L
+        else -> 4000L
+    }
+
+    fun effectiveScanMode(): Int = when (scanStrength) {
+        0 -> ScanSettings.SCAN_MODE_LOW_POWER
+        2 -> ScanSettings.SCAN_MODE_LOW_LATENCY
+        else -> ScanSettings.SCAN_MODE_BALANCED
+    }
+
+    fun strengthLabel(): String = when (scanStrength) {
+        0 -> "省电（8秒/次）"
+        2 -> "灵敏（2秒/次）"
+        else -> "均衡（4秒/次）"
+    }
+
+    fun save(ctx: Context, mac: String) {
+        val arr = JSONArray()
+        slots.forEach { s ->
+            arr.put(
+                JSONObject()
+                    .put("start", s.start)
+                    .put("end", s.end)
+                    .put("daysMask", s.daysMask)
+            )
+        }
+        JSONObject()
+            .put("enabled", enabled)
+            .put("nearRssi", nearRssi)
+            .put("farRssi", farRssi)
+            .put("intervalMs", effectiveIntervalMs().toInt())
+            .put("scanStrength", scanStrength)
+            .put("mode", mode)
+            .put("slots", arr)
+            .let {
+                ctx.getSharedPreferences("aima_watch", Context.MODE_PRIVATE)
+                    .edit().putString("prox_$mac", it.toString()).apply()
+            }
+    }
+
+    companion object {
+        const val ALL_DAYS = 0b1111111
+        const val WORKDAYS = 0b0011111
+        const val WEEKEND = 0b1100000
+        val DAY_NAMES = arrayOf("一", "二", "三", "四", "五", "六", "日")
+
+        fun formatDays(mask: Int): String = when (mask and ALL_DAYS) {
+            ALL_DAYS -> "每天"
+            WORKDAYS -> "工作日"
+            WEEKEND -> "周末"
+            0 -> "未选星期"
+            else -> buildString {
+                for (i in 0..6) {
+                    if ((mask and (1 shl i)) != 0) {
+                        if (isNotEmpty()) append(" ")
+                        append("周").append(DAY_NAMES[i])
+                    }
+                }
+            }
+        }
+
+        fun todayBitIndex(): Int {
+            return when (Calendar.getInstance().get(Calendar.DAY_OF_WEEK)) {
+                Calendar.MONDAY -> 0
+                Calendar.TUESDAY -> 1
+                Calendar.WEDNESDAY -> 2
+                Calendar.THURSDAY -> 3
+                Calendar.FRIDAY -> 4
+                Calendar.SATURDAY -> 5
+                else -> 6 // SUNDAY
+            }
+        }
+
+        fun load(ctx: Context, mac: String): ProximityConfig {
+            val s = ctx.getSharedPreferences("aima_watch", Context.MODE_PRIVATE)
+                .getString("prox_$mac", null) ?: return ProximityConfig()
+            return try {
+                val o = JSONObject(s)
+                val cfg = ProximityConfig(
+                    enabled = o.optBoolean("enabled", false),
+                    nearRssi = o.optInt("nearRssi", -68),
+                    farRssi = o.optInt("farRssi", -84),
+                    intervalMs = o.optInt("intervalMs", 4000),
+                    scanStrength = o.optInt("scanStrength", 1).coerceIn(0, 2),
+                    mode = o.optInt("mode", 0)
+                )
+                val arr = o.optJSONArray("slots") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val so = arr.optJSONObject(i) ?: continue
+                    cfg.slots.add(
+                        Slot(
+                            start = so.optString("start", "08:00"),
+                            end = so.optString("end", "22:00"),
+                            daysMask = so.optInt("daysMask", ALL_DAYS)
+                        )
+                    )
+                }
+                cfg
+            } catch (e: Exception) {
+                ProximityConfig()
+            }
+        }
+
+        fun inActiveWindow(cfg: ProximityConfig, hhmm: String): Boolean {
+            if (cfg.mode == 0) return true
+            if (cfg.slots.isEmpty()) return false
+            val now = parseMinutes(hhmm)
+            val todayMask = 1 shl todayBitIndex()
+            return cfg.slots.any { s ->
+                if ((s.daysMask and todayMask) == 0) return@any false
+                val a = parseMinutes(s.start)
+                val b = parseMinutes(s.end)
+                if (a <= b) now in a..b else now >= a || now <= b
+            }
+        }
+
+        private fun parseMinutes(hhmm: String): Int {
+            val p = hhmm.split(":")
+            if (p.size < 2) return 0
+            return (p[0].toIntOrNull() ?: 0) * 60 + (p[1].toIntOrNull() ?: 0)
+        }
+    }
+}

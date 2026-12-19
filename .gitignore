@@ -1,0 +1,13 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.jks
+*.keystore
+*.log
+.idea/
+*.iml
+.DS_Store
+vehicle*.json
+garage*.json

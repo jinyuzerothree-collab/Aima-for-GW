@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature android:name="android.hardware.type.watch" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Aima  for gw"
+        android:theme="@style/AppTheme">
+
+        <uses-library
+            android:name="com.google.android.wearable"
+            android:required="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="Aima  for gw">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".ProximityService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- 三星 One UI 8 原生模块化小组件（2x1 半高卡片，可与其他小组件拼页） -->
+        <service
+            android:name=".AimaVehicleTileService"
+            android:label="Aima  for gw"
+            android:description="@string/tile_desc_2x1"
+            android:icon="@mipmap/ic_launcher"
+            android:exported="true"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/ic_vehicle_user" />
+            <meta-data
+                android:name="com.samsung.android.wearable.tiles.LAYOUT_TYPE"
+                android:value="2x1" />
+            <meta-data
+                android:name="com.samsung.android.wearable.tiles.TILE_IDENTIFIER"
+                android:value="AimaVehicleTile2x1" />
+            <meta-data
+                android:name="com.samsung.android.wearable.tiles.category"
+                android:value="com.samsung.android.wearable.tiles.category.CONNECTED_DEVICES" />
+            <meta-data
+                android:name="com.google.android.clockwork.tiles.MULTI_INSTANCES_SUPPORTED"
+                android:value="true" />
+        </service>
+
+        <!-- 三星 One UI 8 原生模块化小组件（2x2 三段控车大横条） -->
+        <service
+            android:name=".AimaVehicleTile2x2Service"
+            android:label="Aima 控车条"
+            android:description="@string/tile_desc_2x2"
+            android:icon="@mipmap/ic_launcher"
+            android:exported="true"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/ic_vehicle_user" />
+            <meta-data
+                android:name="com.samsung.android.wearable.tiles.LAYOUT_TYPE"
+                android:value="2x2" />
+            <meta-data
+                android:name="com.samsung.android.wearable.tiles.TILE_IDENTIFIER"
+                android:value="AimaVehicleTile2x2" />
+            <meta-data
+                android:name="com.samsung.android.wearable.tiles.category"
+                android:value="com.samsung.android.wearable.tiles.category.CONNECTED_DEVICES" />
+            <meta-data
+                android:name="com.google.android.clockwork.tiles.MULTI_INSTANCES_SUPPORTED"
+                android:value="true" />
+        </service>
+
+        <!-- 三星 One UI 8 原生模块化小组件（2x2 车图卡片：左上车图+车名信息+底部直控开关） -->
+        <service
+            android:name=".AimaVehicleHeroTile2x2Service"
+            android:label="Aima 车图卡"
+            android:description="@string/tile_desc_2x2_hero"
+            android:icon="@mipmap/ic_launcher"
+            android:exported="true"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/ic_vehicle_user" />
+            <meta-data
+                android:name="com.samsung.android.wearable.tiles.LAYOUT_TYPE"
+                android:value="2x2" />
+            <meta-data
+                android:name="com.samsung.android.wearable.tiles.TILE_IDENTIFIER"
+                android:value="AimaVehicleHeroTile2x2" />
+            <meta-data
+                android:name="com.samsung.android.wearable.tiles.category"
+                android:value="com.samsung.android.wearable.tiles.category.CONNECTED_DEVICES" />
+            <meta-data
+                android:name="com.google.android.clockwork.tiles.MULTI_INSTANCES_SUPPORTED"
+                android:value="true" />
+        </service>
+    </application>
+</manifest>
