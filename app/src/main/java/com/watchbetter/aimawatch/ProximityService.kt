@@ -3,6 +3,7 @@ package com.watchbetter.aimawatch
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.le.ScanCallback
@@ -17,6 +18,8 @@ import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.wear.ongoing.OngoingActivity
+import androidx.wear.ongoing.Status
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -115,14 +118,43 @@ class ProximityService : Service(), AimaBleClient.Listener {
         startForeground(NOTIF_ID, buildNotification("感应待机中"))
     }
 
-    private fun buildNotification(text: String) =
-        NotificationCompat.Builder(this, CHANNEL)
+    private fun buildNotification(text: String): android.app.Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_RIDE, true)
+            vehicle?.mac?.let { putExtra(MainActivity.EXTRA_OPEN_MAC, it) }
+        }
+        val touchPi = PendingIntent.getActivity(
+            this, 0, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("Aima  for gw")
+            .setContentTitle(vehicle?.name ?: "Aima  for gw")
             .setContentText(text)
+            .setContentIntent(touchPi)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .build()
+
+        // 挂载 Wear OS / 三星 One UI 8 Watch 实时窗（Now Bar / Ongoing Activity）
+        runCatching {
+            val status = Status.Builder()
+                .addTemplate("#status#")
+                .addPart("status", Status.TextPart(text))
+                .build()
+            OngoingActivity.Builder(applicationContext, NOTIF_ID, builder)
+                .setStaticIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setTouchIntent(touchPi)
+                .setStatus(status)
+                .build()
+                .apply(applicationContext)
+        }
+
+        return builder.build()
+    }
 
     private fun updateNotification(text: String) {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager

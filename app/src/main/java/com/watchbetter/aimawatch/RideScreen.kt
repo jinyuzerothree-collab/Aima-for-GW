@@ -141,6 +141,7 @@ fun RideScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         VehicleHero(
+                            vehicle = vehicle,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(86.dp)

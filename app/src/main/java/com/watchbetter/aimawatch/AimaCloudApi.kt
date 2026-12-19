@@ -107,7 +107,7 @@ object AimaCloudApi {
         "验证码已发送"
     }
 
-    fun loginBySmsAndFetchVehicles(mobile: String, smsCode: String): Result<List<Vehicle>> = runCatching {
+    fun loginBySmsAndFetchVehicles(ctx: Context, mobile: String, smsCode: String): Result<List<Vehicle>> = runCatching {
         val loginResp = postJson(
             fullPath = "/user/appUser/ssoLoginBySms",
             signUrlPath = "/appUser/ssoLoginBySms",
@@ -120,10 +120,10 @@ object AimaCloudApi {
         val token = extractToken(data) ?: extractToken(loginResp)
             ?: error("未获取到登录令牌")
 
-        fetchVehiclesByToken(token).getOrThrow()
+        fetchVehiclesByToken(ctx, token).getOrThrow()
     }
 
-    fun fetchVehiclesByToken(token: String): Result<List<Vehicle>> = runCatching {
+    fun fetchVehiclesByToken(ctx: Context, token: String): Result<List<Vehicle>> = runCatching {
         val resp = postJson(
             fullPath = "/veh/userVehicleRelation/myVehicleList",
             signUrlPath = "/userVehicleRelation/myVehicleList",
@@ -143,6 +143,8 @@ object AimaCloudApi {
             val nick = o.optString("vehicleNick", "").ifEmpty { o.optString("vehicleType", "我的爱玛") }
             val bleVer = o.optString("bleVersion", "2")
             val hasSeat = o.optInt("saddleLock", 0) != 0
+            val imgUrl = o.optString("vehicleImageUrl", "").trim()
+            val localPhoto = if (imgUrl.startsWith("http")) downloadVehicleImage(ctx, mac, imgUrl) else null
             out.add(
                 Vehicle(
                     id = mac,
@@ -152,13 +154,34 @@ object AimaCloudApi {
                     userId = uuid,
                     type = if (bleVer.startsWith("1")) "1" else "2",
                     hasSeat = hasSeat,
-                    hasQuery = true
+                    hasQuery = true,
+                    photoUri = localPhoto
                 )
             )
         }
         if (out.isEmpty()) error("账号下未找到带蓝牙钥匙的车辆")
         out
     }
+
+    /** 自动下载官方车型图并等比缩放缓存到本地 filesDir，免去用户手动导入 */
+    private fun downloadVehicleImage(ctx: Context, mac: String, urlStr: String): String? = runCatching {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 12_000
+        }
+        val raw = conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+        conn.disconnect()
+        if (raw == null) return@runCatching null
+        val maxW = 360
+        val scaled = if (raw.width > maxW) {
+            val h = (raw.height.toFloat() * maxW / raw.width).toInt().coerceAtLeast(1)
+            android.graphics.Bitmap.createScaledBitmap(raw, maxW, h, true).also { raw.recycle() }
+        } else raw
+        val outFile = java.io.File(ctx.filesDir, "veh_${mac.replace(":", "")}.png")
+        outFile.outputStream().use { scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 95, it) }
+        scaled.recycle()
+        outFile.absolutePath
+    }.getOrNull()
 
     private fun extractToken(o: JSONObject?): String? {
         if (o == null) return null
@@ -240,7 +263,7 @@ object AimaCloudApi {
                 okBtn.isEnabled = false
                 statusTv.text = "正在登录并拉取车辆钥匙…"
                 thread {
-                    val res = loginBySmsAndFetchVehicles(phone, code)
+                    val res = loginBySmsAndFetchVehicles(ctx, phone, code)
                     main.post {
                         okBtn.isEnabled = true
                         res.fold(

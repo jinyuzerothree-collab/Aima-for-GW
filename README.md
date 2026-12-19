@@ -1,5 +1,7 @@
 # Aima  for gw
 
+![Aima  for gw](Aima-for-GW-Poster.png)
+
 Wear OS（Samsung Galaxy Watch 7 / One UI 8 Watch）独立离线爱玛电动车 BLE 控车应用。
 
 > **声明**：本项目仅用于个人技术学习与交流，请在下载后 24 小时内删除。
