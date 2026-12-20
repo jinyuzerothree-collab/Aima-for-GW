@@ -433,7 +433,7 @@ private fun RotarySlotWizard(
     var startMin by remember { mutableIntStateOf(30) }
     var endHour by remember { mutableIntStateOf(9) }
     var endMin by remember { mutableIntStateOf(0) }
-    var daysMask by remember { mutableIntStateOf(ProximityConfig.ALL_DAYS) }
+    var daysMask by remember { mutableIntStateOf(0) }
 
     when (step) {
         0 -> RotaryTimeWheelStep(
@@ -535,7 +535,8 @@ private fun WeekdaySelectorStep(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("选择生效星期", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "$summary · ${ProximityConfig.formatDays(mask)}",
+                    if (mask == 0) "$summary · 未选(默认每天)"
+                    else "$summary · ${ProximityConfig.formatDays(mask)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1

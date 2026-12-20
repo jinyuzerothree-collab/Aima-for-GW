@@ -284,6 +284,8 @@ class AimaBleClient(
                     main.postDelayed(t, 400)
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    val wasConnecting = (state == STATE_CONNECTING)
+                    val curV = vehicle
                     clearStepTimers()
                     outQueue.clear()
                     subscribeQueue.clear()
@@ -294,7 +296,11 @@ class AimaBleClient(
                     rxBuffer.setLength(0)
                     runCatching { g.close() }
                     if (gatt === g) gatt = null
-                    setState(STATE_DISCONNECTED, "未连接")
+                    if (wasConnecting && curV != null && authRetryCount < 1 && (status == 36 || status == 133 || status == 8 || status == 19 || status == 22)) {
+                        retryOrFail("连接被中断($status)")
+                    } else {
+                        setState(STATE_DISCONNECTED, "未连接")
+                    }
                 }
             }
         }
@@ -332,7 +338,12 @@ class AimaBleClient(
                 negotiatedMtu = mtu
             }
             if (protoMode == MODE_AIMA_BLUE) {
-                startAimaBlueSubscriptions(g)
+                // 留 180ms 避开车端 TBOX 连接参数更新窗口，防止 9ms 紧跟 writeDescriptor 触发 HCI 0x24(status=36) 踢断
+                main.postDelayed({
+                    if (gatt === g && !handshakeSent && state == STATE_CONNECTING) {
+                        startAimaBlueSubscriptions(g)
+                    }
+                }, 180)
             } else {
                 sendAdbV2Handshake()
             }
