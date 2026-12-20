@@ -77,8 +77,9 @@ data class ProximityConfig(
 
         fun formatDays(mask: Int): String = when (mask and ALL_DAYS) {
             ALL_DAYS -> "每天"
-            WORKDAYS -> "工作日"
-            WEEKEND -> "周末"
+            WORKDAYS -> "工作日（周一~周五）"
+            0b0111111 -> "周一~周六"
+            WEEKEND -> "周末（周六、周日）"
             0 -> "未选星期"
             else -> buildString {
                 for (i in 0..6) {

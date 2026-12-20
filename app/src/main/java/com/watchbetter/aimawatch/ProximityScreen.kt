@@ -43,16 +43,18 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.IconButton
+import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.Picker
-import androidx.wear.compose.material3.PickerGroup
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TextButton
+import androidx.wear.compose.material3.TimePicker
+import androidx.wear.compose.material3.TimePickerType
 import androidx.wear.compose.material3.TitleCard
-import androidx.wear.compose.material3.rememberPickerState
+import java.time.LocalTime
 
 /**
  * 靠近自动上电 / 离开自动断电设置：
@@ -313,20 +315,36 @@ private fun SlotScheduleScreen(
                         Button(
                             onClick = onSetAllDay,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (mode == 0) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainer
+                                containerColor = if (mode == 0) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainer,
+                                contentColor = if (mode == 0) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface
                             ),
-                            label = { Text("全天", style = MaterialTheme.typography.labelMedium) },
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            label = {
+                                Text(
+                                    "全天",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (mode == 0) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            modifier = Modifier.weight(1f).height(42.dp)
                         )
                         Button(
                             onClick = onSetTimed,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (mode == 1) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainer
+                                containerColor = if (mode == 1) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainer,
+                                contentColor = if (mode == 1) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface
                             ),
-                            label = { Text("按周定时", style = MaterialTheme.typography.labelMedium) },
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            label = {
+                                Text(
+                                    "按周定时",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (mode == 1) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            modifier = Modifier.weight(1f).height(42.dp)
                         )
                     }
                 }
@@ -360,11 +378,19 @@ private fun SlotScheduleScreen(
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                         }
-                                        CompactButton(
+                                        IconButton(
                                             onClick = { onDeleteSlot(idx) },
-                                            modifier = Modifier.size(32.dp)
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                            ),
+                                            modifier = Modifier.size(40.dp)
                                         ) {
-                                            Icon(Icons.Default.Delete, contentDescription = "删除", modifier = Modifier.size(16.dp))
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "删除",
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -460,116 +486,28 @@ private fun RotaryTimeWheelStep(
     onBack: () -> Unit,
     onConfirm: (Int, Int) -> Unit
 ) {
-    val hourState = rememberPickerState(
-        initialNumberOfOptions = 24,
-        initiallySelectedIndex = initialHour.coerceIn(0, 23),
-        shouldRepeatOptions = true
-    )
-    val minState = rememberPickerState(
-        initialNumberOfOptions = 12, // 每 5 分钟一格（00, 05, 10...55），表圈旋转超顺手
-        initiallySelectedIndex = (initialMin / 5).coerceIn(0, 11),
-        shouldRepeatOptions = true
-    )
-    var selectedCol by remember { mutableIntStateOf(0) }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(top = 18.dp, bottom = 14.dp, start = 12.dp, end = 12.dp),
-        contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Text(
-                text = "$title（转表圈调节）",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            PickerGroup(
-                selectedPickerState = if (selectedCol == 0) hourState else minState,
-                autoCenter = true,
-                modifier = Modifier.height(104.dp)
-            ) {
-                PickerGroupItem(
-                    pickerState = hourState,
-                    selected = selectedCol == 0,
-                    onSelected = { selectedCol = 0 },
-                    contentDescription = { "%02d时".format(hourState.selectedOptionIndex) },
-                    option = { idx, isSelected ->
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(56.dp)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected && selectedCol == 0) MaterialTheme.colorScheme.primaryContainer
-                                    else Color.Transparent
-                                )
-                        ) {
-                            Text(
-                                text = "%02d".format(idx),
-                                fontSize = if (isSelected) 24.sp else 16.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                )
-                Text(
-                    text = ":",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-                PickerGroupItem(
-                    pickerState = minState,
-                    selected = selectedCol == 1,
-                    onSelected = { selectedCol = 1 },
-                    contentDescription = { "%02d分".format(minState.selectedOptionIndex * 5) },
-                    option = { idx, isSelected ->
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(56.dp)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected && selectedCol == 1) MaterialTheme.colorScheme.primaryContainer
-                                    else Color.Transparent
-                                )
-                        ) {
-                            Text(
-                                text = "%02d".format(idx * 5),
-                                fontSize = if (isSelected) 24.sp else 16.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = onBack) { Text("返回") }
-                Button(
-                    onClick = { onConfirm(hourState.selectedOptionIndex, minState.selectedOptionIndex * 5) },
-                    label = { Text(confirmLabel, style = MaterialTheme.typography.labelMedium) },
-                    modifier = Modifier.height(38.dp)
-                )
-            }
-        }
+        // 谷歌 Wear OS Material 3 原生时间滚轮（纯黑透明底、大字顺滑滑动、原生表圈支持）
+        TimePicker(
+            onTimePicked = { picked -> onConfirm(picked.hour, picked.minute) },
+            initialTime = LocalTime.of(initialHour.coerceIn(0, 23), initialMin.coerceIn(0, 59)),
+            timePickerType = TimePickerType.HoursMinutes24H,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 10.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp)
+        )
     }
 }
 
@@ -586,7 +524,7 @@ private fun WeekdaySelectorStep(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(top = 18.dp, bottom = 14.dp, start = 14.dp, end = 14.dp),
+            .padding(top = 16.dp, bottom = 14.dp, start = 14.dp, end = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -596,7 +534,12 @@ private fun WeekdaySelectorStep(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("选择生效星期", style = MaterialTheme.typography.titleSmall)
-                Text(summary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    "$summary · ${ProximityConfig.formatDays(mask)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
             }
 
             // 第一排：周一 ~ 周四
@@ -645,22 +588,23 @@ private fun DayCircle(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(32.dp)
+            .size(34.dp)
             .clip(CircleShape)
             .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer
+                if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.surfaceContainer
             )
             .then(
-                if (selected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                if (!selected) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                 else Modifier
             )
             .clickable(onClick = onClick)
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -673,17 +617,18 @@ private fun QuickDayChip(label: String, selected: Boolean, onClick: () -> Unit) 
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer
+                if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.surfaceContainer
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurface
         )
     }
 }

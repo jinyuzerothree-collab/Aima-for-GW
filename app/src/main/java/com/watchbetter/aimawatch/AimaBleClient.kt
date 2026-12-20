@@ -101,12 +101,15 @@ class AimaBleClient(
 
     private var scanTimeoutTask: Runnable? = null
     private var discoverTask: Runnable? = null
+    private var discoverTimeoutTask: Runnable? = null
     private var cccdTimeoutTask: Runnable? = null
     private var mtuTimeoutTask: Runnable? = null
     private var handshakeTimeoutTask: Runnable? = null
     private var authStepTask: Runnable? = null
+    private var authResendTask: Runnable? = null
     private var heartTask: Runnable? = null
     private var retryWriteTask: Runnable? = null
+    private var authRetryCount = 0
 
     private fun trace(msg: String, warn: Boolean = false) {
         if (warn) Log.w(TAG, msg) else Log.d(TAG, msg)
@@ -140,6 +143,7 @@ class AimaBleClient(
         }
         stopScan()
         closeGattQuietly()
+        authRetryCount = 0
         setState(STATE_CONNECTING, "搜索车辆中")
         trace("scanAndConnect mac=${v.mac} keyLen=${v.key.length} scanMode=$scanMode")
 
@@ -216,10 +220,12 @@ class AimaBleClient(
 
     private fun clearStepTimers() {
         discoverTask?.let { main.removeCallbacks(it) }; discoverTask = null
+        discoverTimeoutTask?.let { main.removeCallbacks(it) }; discoverTimeoutTask = null
         cccdTimeoutTask?.let { main.removeCallbacks(it) }; cccdTimeoutTask = null
         mtuTimeoutTask?.let { main.removeCallbacks(it) }; mtuTimeoutTask = null
         handshakeTimeoutTask?.let { main.removeCallbacks(it) }; handshakeTimeoutTask = null
         authStepTask?.let { main.removeCallbacks(it) }; authStepTask = null
+        authResendTask?.let { main.removeCallbacks(it) }; authResendTask = null
         heartTask?.let { main.removeCallbacks(it) }; heartTask = null
         retryWriteTask?.let { main.removeCallbacks(it) }; retryWriteTask = null
     }
@@ -259,7 +265,19 @@ class AimaBleClient(
                         if (gatt === g && state == STATE_CONNECTING) {
                             val ok = runCatching { g.discoverServices() }.getOrDefault(false)
                             trace("discoverServices() -> $ok")
-                            if (!ok) setState(STATE_DISCONNECTED, "服务发现启动失败")
+                            if (!ok) {
+                                retryOrFail("服务发现启动失败")
+                            } else {
+                                discoverTimeoutTask?.let { main.removeCallbacks(it) }
+                                val dt = Runnable {
+                                    if (gatt === g && state == STATE_CONNECTING && protoMode == MODE_UNKNOWN) {
+                                        trace("discoverServices timeout", warn = true)
+                                        retryOrFail("服务发现超时")
+                                    }
+                                }
+                                discoverTimeoutTask = dt
+                                main.postDelayed(dt, 6000)
+                            }
                         }
                     }
                     discoverTask = t
@@ -282,6 +300,7 @@ class AimaBleClient(
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            discoverTimeoutTask?.let { main.removeCallbacks(it) }; discoverTimeoutTask = null
             trace("onServicesDiscovered status=$status services=${g.services.size}")
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 setState(STATE_DISCONNECTED, "服务发现失败")
@@ -496,17 +515,50 @@ class AimaBleClient(
         authStepTask = step2
         main.postDelayed(step2, 200)
 
-        // 鉴权超时保护（5s 未收到 0x83 则断开报错）
+        // Step 2b: 车端刚唤醒可能丢首帧，2.2s 未收到 0x83 自动补发一次
+        val resend = Runnable {
+            if (gatt != null && sessionKey == null && state == STATE_CONNECTING) {
+                val f03 = AimaBlueProtocol.authDeviceFrame(k1)
+                trace("AimaBlue resend 7800 authDevice(0x03)", warn = true)
+                enqueueOp(bindCh, f03)
+            }
+        }
+        authResendTask = resend
+        main.postDelayed(resend, 2200)
+
+        // 鉴权超时保护（6s 未收到 0x83 则自动重连一次，再失败才断开报错）
         handshakeTimeoutTask?.let { main.removeCallbacks(it) }
         val timeout = Runnable {
             if (state == STATE_CONNECTING && sessionKey == null && gatt != null) {
-                trace("AimaBlue auth 0x83 timeout", warn = true)
-                setState(STATE_DISCONNECTED, "鉴权超时")
-                closeGattQuietly()
+                trace("AimaBlue auth 0x83 timeout (retry=$authRetryCount)", warn = true)
+                retryOrFail("鉴权超时")
             }
         }
         handshakeTimeoutTask = timeout
-        main.postDelayed(timeout, 5000)
+        main.postDelayed(timeout, 6000)
+    }
+
+    private fun retryOrFail(reason: String) {
+        val v = vehicle
+        if (v != null && authRetryCount < 1) {
+            authRetryCount++
+            trace("auto retry connect once after: $reason", warn = true)
+            closeGattQuietly()
+            setState(STATE_CONNECTING, "重连中")
+            main.postDelayed({
+                if (state == STATE_CONNECTING && vehicle?.mac == v.mac) {
+                    val adapter = BluetoothAdapter.getDefaultAdapter()
+                    if (adapter != null && adapter.isEnabled) {
+                        connectGattDevice(adapter.getRemoteDevice(v.mac))
+                    } else {
+                        setState(STATE_DISCONNECTED, reason)
+                    }
+                }
+            }, 600)
+        } else {
+            setState(STATE_DISCONNECTED, reason)
+            closeGattQuietly()
+        }
     }
 
     private fun scheduleHeartBeat() {
