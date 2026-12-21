@@ -205,7 +205,7 @@ class AimaBleClient(
         }
     }
 
-    private val scanCallback = object : ScanCallback() {
+    private val scanCallback: ScanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, r: ScanResult) {
             // 原子抢占，防止 Binder 并发回调在 50ms 内多次触发 connectGatt()
             if (!scanning.compareAndSet(true, false)) return

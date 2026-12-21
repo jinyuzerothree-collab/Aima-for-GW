@@ -281,7 +281,7 @@ class ProximityService : Service(), AimaBleClient.Listener {
         }
     }
 
-    private val hwScanCallback = object : ScanCallback() {
+    private val hwScanCallback: ScanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val v = vehicle ?: return
             val c = client ?: return
