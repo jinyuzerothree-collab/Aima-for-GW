@@ -1,6 +1,7 @@
 package com.watchbetter.aimawatch
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -24,6 +25,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 全天候超低功耗靠近自动上电 / 离开自动断电前台服务（v0.4.16）：
@@ -38,11 +40,13 @@ class ProximityService : Service(), AimaBleClient.Listener {
     companion object {
         const val ACTION_START = "com.watchbetter.aimawatch.PROXIMITY_START"
         const val ACTION_STOP = "com.watchbetter.aimawatch.PROXIMITY_STOP"
+        const val ACTION_WAKE_WINDOW = "com.watchbetter.aimawatch.PROXIMITY_WAKE_WINDOW"
         const val ACTION_MAC = "proximity_mac"
         private const val TAG = "AimaProximity"
         private const val CHANNEL = "aima_proximity"
         const val PREF = "aima_watch"
         private const val NOTIF_ID = 1
+        private const val WAKE_REQ_CODE = 20261
 
         private const val CONNECT_STUCK_MS = 18_000L
         private const val IDLE_NO_NEAR_TIMEOUT_MS = 22_000L
@@ -75,7 +79,8 @@ class ProximityService : Service(), AimaBleClient.Listener {
     private var connectingSinceMs = 0L
     private var connectedSinceMs = 0L
     private var lastScanRssi: Int? = null
-    private var hwScanning = false
+    private val hwScanning = AtomicBoolean(false)
+    private var scheduledWakeMs = 0L
     private var cfg: ProximityConfig = ProximityConfig()
     private var pollRunnable: Runnable? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -203,10 +208,50 @@ class ProximityService : Service(), AimaBleClient.Listener {
         return START_STICKY
     }
 
+    private fun scheduleWindowWakeAlarm(triggerAtMs: Long, mac: String) {
+        if (scheduledWakeMs == triggerAtMs) return
+        val am = getSystemService(ALARM_SERVICE) as? AlarmManager ?: return
+        val pi = wakeAlarmPendingIntent(mac)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            } else {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            }
+            scheduledWakeMs = triggerAtMs
+            proxLog("alarm scheduled for ${SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(triggerAtMs))}")
+        }
+    }
+
+    private fun cancelWindowWakeAlarm() {
+        scheduledWakeMs = 0L
+        val am = getSystemService(ALARM_SERVICE) as? AlarmManager ?: return
+        val mac = vehicle?.mac ?: getSharedPreferences(PREF, MODE_PRIVATE).getString("proximity_mac", "") ?: ""
+        runCatching { am.cancel(wakeAlarmPendingIntent(mac)) }
+    }
+
+    private fun wakeAlarmPendingIntent(mac: String): PendingIntent {
+        val i = Intent(this, ProximityService::class.java).apply {
+            action = ACTION_WAKE_WINDOW
+            putExtra(ACTION_MAC, mac)
+        }
+        return if (Build.VERSION.SDK_INT >= 26) {
+            PendingIntent.getForegroundService(
+                this, WAKE_REQ_CODE, i,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            PendingIntent.getService(
+                this, WAKE_REQ_CODE, i,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+    }
+
     // ---------- 蓝牙芯片硬件过滤常驻扫描（广播 RSSI 预过滤，隔墙不连车） ----------
 
     private fun startHardwareScan(v: Vehicle) {
-        if (hwScanning) return
+        if (hwScanning.get()) return
         val adapter = BluetoothAdapter.getDefaultAdapter() ?: return
         if (!adapter.isEnabled) {
             updateNotification("蓝牙未开启")
@@ -221,16 +266,16 @@ class ProximityService : Service(), AimaBleClient.Listener {
             scanner.startScan(filter, settings, hwScanCallback)
             true
         }.getOrDefault(false)
-        hwScanning = ok
+        hwScanning.set(ok)
         if (ok) {
-            updateNotification("低功耗待机 · 等待靠近 ${v.name}")
+            val tag = if (cfg.isAllDayToday()) "今日全天待机" else "低功耗待机"
+            updateNotification("$tag · 等待靠近 ${v.name}")
             proxLog("hwScan started mode=${cfg.effectiveScanMode()} gate>=${cfg.nearRssi - PRE_CONNECT_MARGIN_DB}")
         }
     }
 
     private fun stopHardwareScan() {
-        if (!hwScanning) return
-        hwScanning = false
+        if (!hwScanning.compareAndSet(true, false)) return
         runCatching {
             BluetoothAdapter.getDefaultAdapter()?.bluetoothLeScanner?.stopScan(hwScanCallback)
         }
@@ -251,17 +296,23 @@ class ProximityService : Service(), AimaBleClient.Listener {
             val gate = cfg.nearRssi - PRE_CONNECT_MARGIN_DB
             if (result.rssi < gate) return
 
+            // 原子防重入，避免 50ms 内多次触发建连
+            if (!hwScanning.compareAndSet(true, false)) return
+            runCatching {
+                BluetoothAdapter.getDefaultAdapter()?.bluetoothLeScanner?.stopScan(hwScanCallback)
+            }
+
             lastScanRssi = result.rssi
-            proxLog("hwScan near hit rssi=${result.rssi} >= gate($gate) -> connect")
-            stopHardwareScan()
+            proxLog("hwScan near hit rssi=${result.rssi} >= gate($gate) -> direct connect")
             acquireWakeLock(30_000L)
             connectingSinceMs = now
             updateNotification("靠近 ${v.name} (${result.rssi} dBm)，连接中")
-            c.scanAndConnect(v, 8000, ScanSettings.SCAN_MODE_LOW_LATENCY)
+            // 已拿到广播设备，直接建连跳过二次扫描
+            c.connectDevice(v, result.device)
         }
 
         override fun onScanFailed(errorCode: Int) {
-            hwScanning = false
+            hwScanning.set(false)
             proxLog("hwScan failed code=$errorCode")
         }
     }
@@ -296,10 +347,18 @@ class ProximityService : Service(), AimaBleClient.Listener {
                     releaseWakeLock()
                     nearState = false
                     farStreak = 0
-                    updateNotification("非感应时段，0功耗休眠")
+                    val nextMs = ProximityConfig.nextWindowStartMillis(cfg)
+                    if (nextMs != null) {
+                        scheduleWindowWakeAlarm(nextMs, v.mac)
+                        val nextLabel = SimpleDateFormat("HH:mm", Locale.US).format(Date(nextMs))
+                        updateNotification("非感应时段 · 下次 $nextLabel 自动开扫")
+                    } else {
+                        updateNotification("非感应时段，0功耗休眠")
+                    }
                     handler.postDelayed(this, 60_000L)
                     return
                 }
+                cancelWindowWakeAlarm()
 
                 val now = System.currentTimeMillis()
                 val nextDelayMs: Long = when (c.getState()) {
@@ -346,6 +405,7 @@ class ProximityService : Service(), AimaBleClient.Listener {
 
     private fun stopAll() {
         cancelPollTimer()
+        cancelWindowWakeAlarm()
         stopHardwareScan()
         AimaBleHub.removeListener(this)
         client = null
@@ -389,17 +449,22 @@ class ProximityService : Service(), AimaBleClient.Listener {
                 updateNotification("$name · $msg")
             }
             AimaBleClient.STATE_DISCONNECTED -> {
+                val failedDuringConnect = connectingSinceMs > 0L && connectedSinceMs == 0L
                 connectingSinceMs = 0L
                 connectedSinceMs = 0L
                 nearState = false
                 farStreak = 0
                 releaseWakeLock()
+                if (failedDuringConnect) {
+                    // 握手期异常断连（如 HCI 0x24 status=36），退避 8s 给车端 TBOX 回收链路，防狂连死循环
+                    scanReconnectBlockUntilMs = maxOf(scanReconnectBlockUntilMs, System.currentTimeMillis() + 8_000L)
+                }
                 TileBleController.syncFromApp(this, connected = false)
                 updateNotification("低功耗待机 · 等待靠近 $name")
                 vehicle?.let { v ->
                     val hhmm = SimpleDateFormat("HH:mm", Locale.US).format(Date())
                     if (cfg.enabled && ProximityConfig.inActiveWindow(cfg, hhmm)) {
-                        handler.postDelayed({ startHardwareScan(v) }, 1500L)
+                        handler.postDelayed({ startHardwareScan(v) }, if (failedDuringConnect) 8_000L else 2_000L)
                     }
                 }
             }

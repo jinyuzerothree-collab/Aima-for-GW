@@ -24,6 +24,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 爱玛双协议 BLE 客户端：
@@ -74,7 +75,7 @@ class AimaBleClient(
     private var negotiatedMtu = 247
     private var serial: Short = 1
     private var vehicle: Vehicle? = null
-    private var scanning = false
+    private val scanning = AtomicBoolean(false)
 
     // 新款 AimaBlue (0000FF78) 特征与密钥
     private var charBind: BluetoothGattCharacteristic? = null     // 7800
@@ -130,6 +131,22 @@ class AimaBleClient(
         scanAndConnect(v, 8000, ScanSettings.SCAN_MODE_LOW_LATENCY)
     }
 
+    /** 硬件扫描已命中设备时直接建连，跳过重复二次扫描 */
+    fun connectDevice(v: Vehicle, device: BluetoothDevice) {
+        vehicle = v
+        val adapter = BluetoothAdapter.getDefaultAdapter()
+        if (adapter == null || !adapter.isEnabled) {
+            setState(STATE_DISCONNECTED, "蓝牙未开启")
+            return
+        }
+        stopScan()
+        closeGattQuietly()
+        authRetryCount = 0
+        setState(STATE_CONNECTING, "连接中")
+        trace("connectDevice direct mac=${device.address} keyLen=${v.key.length}")
+        connectGattDevice(device)
+    }
+
     fun scanAndConnect(
         v: Vehicle,
         timeoutMs: Int = 8000,
@@ -156,14 +173,14 @@ class AimaBleClient(
         val settings = ScanSettings.Builder()
             .setScanMode(scanMode)
             .build()
-        scanning = true
+        scanning.set(true)
         val started = runCatching {
             scanner.startScan(filters, settings, scanCallback)
             true
         }.getOrDefault(false)
 
         if (!started) {
-            scanning = false
+            scanning.set(false)
             connectGattDevice(adapter.getRemoteDevice(v.mac))
             return
         }
@@ -183,16 +200,19 @@ class AimaBleClient(
     private fun stopScan() {
         scanTimeoutTask?.let { main.removeCallbacks(it) }
         scanTimeoutTask = null
-        if (scanning) {
-            scanning = false
+        if (scanning.compareAndSet(true, false)) {
             runCatching { BluetoothAdapter.getDefaultAdapter()?.bluetoothLeScanner?.stopScan(scanCallback) }
         }
     }
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(type: Int, r: ScanResult) {
+            // 原子抢占，防止 Binder 并发回调在 50ms 内多次触发 connectGatt()
+            if (!scanning.compareAndSet(true, false)) return
+            scanTimeoutTask?.let { main.removeCallbacks(it) }
+            scanTimeoutTask = null
+            runCatching { BluetoothAdapter.getDefaultAdapter()?.bluetoothLeScanner?.stopScan(scanCallback) }
             trace("found ${r.device.address} rssi=${r.rssi}")
-            stopScan()
             main.post { listener.onRssi(r.rssi) }
             setState(STATE_CONNECTING, "连接中")
             connectGattDevice(r.device)
@@ -553,7 +573,9 @@ class AimaBleClient(
         val v = vehicle
         if (v != null && authRetryCount < 1) {
             authRetryCount++
-            trace("auto retry connect once after: $reason", warn = true)
+            // 遇 status=36/133 给车端 TBOX 和手表蓝牙栈留足 3.5s 恢复窗口，避免狂连陷入死循环
+            val delayMs = if (reason.contains("36") || reason.contains("133")) 3500L else 800L
+            trace("auto retry connect once after: $reason (delay=${delayMs}ms)", warn = true)
             closeGattQuietly()
             setState(STATE_CONNECTING, "重连中")
             main.postDelayed({
@@ -565,7 +587,7 @@ class AimaBleClient(
                         setState(STATE_DISCONNECTED, reason)
                     }
                 }
-            }, 600)
+            }, delayMs)
         } else {
             setState(STATE_DISCONNECTED, reason)
             closeGattQuietly()

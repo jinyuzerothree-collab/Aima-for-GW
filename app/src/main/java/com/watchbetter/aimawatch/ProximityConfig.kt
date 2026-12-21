@@ -4,13 +4,17 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 /**
  * 靠近自动解锁 / 上下电设置（每车独立存储）。
  * mode: 0=全天  1=定时（按周一~周日 7 天各自时段生效，非时段 0 功耗休眠）
  * scanStrength: 0=省电(8s/LOW_POWER)  1=均衡(4s/BALANCED)  2=灵敏(2s/LOW_LATENCY)
  * Slot.daysMask: 7 位掩码，bit0=周一 .. bit6=周日，默认 0b1111111（每天）
+ * allDayOverrideDate: "yyyy-MM-dd"，若等于今日日期则仅今天全天扫描，次日 00:00 自动恢复按周定时
  */
 data class ProximityConfig(
     var enabled: Boolean = false,
@@ -19,8 +23,10 @@ data class ProximityConfig(
     var intervalMs: Int = 4000,
     var scanStrength: Int = 1,
     var mode: Int = 0,
-    var slots: MutableList<Slot> = mutableListOf()
+    var slots: MutableList<Slot> = mutableListOf(),
+    var allDayOverrideDate: String = ""
 ) {
+    fun isAllDayToday(): Boolean = allDayOverrideDate.isNotEmpty() && allDayOverrideDate == todayDateStr()
     data class Slot(
         var start: String,
         var end: String,
@@ -63,6 +69,7 @@ data class ProximityConfig(
             .put("scanStrength", scanStrength)
             .put("mode", mode)
             .put("slots", arr)
+            .put("allDayOverrideDate", allDayOverrideDate)
             .let {
                 ctx.getSharedPreferences("aima_watch", Context.MODE_PRIVATE)
                     .edit().putString("prox_$mac", it.toString()).apply()
@@ -91,8 +98,10 @@ data class ProximityConfig(
             }
         }
 
-        fun todayBitIndex(): Int {
-            return when (Calendar.getInstance().get(Calendar.DAY_OF_WEEK)) {
+        fun todayDateStr(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+        fun todayBitIndex(cal: Calendar = Calendar.getInstance()): Int {
+            return when (cal.get(Calendar.DAY_OF_WEEK)) {
                 Calendar.MONDAY -> 0
                 Calendar.TUESDAY -> 1
                 Calendar.WEDNESDAY -> 2
@@ -114,7 +123,8 @@ data class ProximityConfig(
                     farRssi = o.optInt("farRssi", -84),
                     intervalMs = o.optInt("intervalMs", 4000),
                     scanStrength = o.optInt("scanStrength", 1).coerceIn(0, 2),
-                    mode = o.optInt("mode", 0)
+                    mode = o.optInt("mode", 0),
+                    allDayOverrideDate = o.optString("allDayOverrideDate", "")
                 )
                 val arr = o.optJSONArray("slots") ?: JSONArray()
                 for (i in 0 until arr.length()) {
@@ -135,6 +145,7 @@ data class ProximityConfig(
 
         fun inActiveWindow(cfg: ProximityConfig, hhmm: String): Boolean {
             if (cfg.mode == 0) return true
+            if (cfg.isAllDayToday()) return true
             if (cfg.slots.isEmpty()) return false
             val now = parseMinutes(hhmm)
             val todayMask = 1 shl todayBitIndex()
@@ -144,6 +155,36 @@ data class ProximityConfig(
                 val b = parseMinutes(s.end)
                 if (a <= b) now in a..b else now >= a || now <= b
             }
+        }
+
+        /** 计算未来 7 天内下一次进入定时扫描窗口的毫秒时间戳（用于 AlarmManager 准点唤醒 Doze） */
+        fun nextWindowStartMillis(cfg: ProximityConfig, nowMs: Long = System.currentTimeMillis()): Long? {
+            if (cfg.mode == 0 || cfg.isAllDayToday() || cfg.slots.isEmpty()) return null
+            var best: Long? = null
+            for (dayOffset in 0..7) {
+                val cal = Calendar.getInstance().apply {
+                    timeInMillis = nowMs
+                    add(Calendar.DAY_OF_YEAR, dayOffset)
+                }
+                val dayBit = 1 shl todayBitIndex(cal)
+                for (s in cfg.slots) {
+                    if ((s.daysMask and dayBit) == 0) continue
+                    val p = s.start.split(":")
+                    val h = p.getOrNull(0)?.toIntOrNull() ?: continue
+                    val m = p.getOrNull(1)?.toIntOrNull() ?: continue
+                    val target = (cal.clone() as Calendar).apply {
+                        set(Calendar.HOUR_OF_DAY, h.coerceIn(0, 23))
+                        set(Calendar.MINUTE, m.coerceIn(0, 59))
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                    if (target > nowMs + 1000L && (best == null || target < best)) {
+                        best = target
+                    }
+                }
+                if (best != null) break
+            }
+            return best
         }
 
         private fun parseMinutes(hhmm: String): Int {

@@ -71,6 +71,7 @@ fun ProximityScreen(appState: AimaAppState, mac: String) {
     var showSlotList by remember { mutableStateOf(false) }
     var showWheelWizard by remember { mutableStateOf(false) }
     var mode by remember { mutableIntStateOf(cfg.mode) }
+    var allDayToday by remember { mutableStateOf(cfg.isAllDayToday()) }
     var scanStrength by remember { mutableIntStateOf(cfg.scanStrength) }
     var nearRssi by remember { mutableIntStateOf(cfg.nearRssi) }
     var revision by remember { mutableIntStateOf(0) }
@@ -79,6 +80,7 @@ fun ProximityScreen(appState: AimaAppState, mac: String) {
     fun persist() {
         cfg.enabled = enabled
         cfg.mode = mode
+        cfg.allDayOverrideDate = if (allDayToday) ProximityConfig.todayDateStr() else ""
         cfg.scanStrength = scanStrength
         cfg.nearRssi = nearRssi
         cfg.farRssi = nearRssi - 16
@@ -171,6 +173,7 @@ fun ProximityScreen(appState: AimaAppState, mac: String) {
                                     Text(
                                         when {
                                             mode == 0 -> "全天 24 小时生效"
+                                            allDayToday -> "今日临时全天生效 · 次日恢复定时"
                                             cfg.slots.isEmpty() -> "定时（点此滚轮添加）"
                                             else -> "已配 ${cfg.slots.size} 个时段 · 点此管理"
                                         },
@@ -179,6 +182,26 @@ fun ProximityScreen(appState: AimaAppState, mac: String) {
                                 }
                             }
                         )
+                    }
+
+                    if (mode == 1) {
+                        item {
+                            SwitchButton(
+                                checked = allDayToday,
+                                onCheckedChange = {
+                                    allDayToday = it
+                                    persist()
+                                },
+                                label = { Text("仅今日全天扫描") },
+                                secondaryLabel = {
+                                    Text(
+                                        if (allDayToday) "今日有效，次日0点自动恢复定时"
+                                        else "临时出门一键开启，不改原有排程"
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
 
                     item {
