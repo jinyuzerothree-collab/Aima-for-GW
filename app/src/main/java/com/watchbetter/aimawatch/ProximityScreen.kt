@@ -266,20 +266,43 @@ fun ProximityScreen(appState: AimaAppState, mac: String) {
                             title = {
                                 Column {
                                     Text("触发距离（越近越大）", style = MaterialTheme.typography.titleSmall)
+                                    Spacer(Modifier.height(6.dp))
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        CompactButton(
-                                            onClick = { nearRssi = (nearRssi - 5).coerceAtLeast(-85); persist() },
-                                            modifier = Modifier.size(32.dp)
-                                        ) { Text("−", style = MaterialTheme.typography.titleMedium) }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .clickable { nearRssi = (nearRssi - 5).coerceAtLeast(-85); persist() }
+                                        ) {
+                                            Text(
+                                                "−",
+                                                fontSize = 22.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
                                         Text("$nearRssi dBm", style = MaterialTheme.typography.titleMedium)
-                                        CompactButton(
-                                            onClick = { nearRssi = (nearRssi + 5).coerceAtMost(-35); persist() },
-                                            modifier = Modifier.size(32.dp)
-                                        ) { Icon(Icons.Default.Add, contentDescription = "更近") }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .clickable { nearRssi = (nearRssi + 5).coerceAtMost(-35); persist() }
+                                        ) {
+                                            Text(
+                                                "+",
+                                                fontSize = 22.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
                                     }
                                 }
                             }
