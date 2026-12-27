@@ -251,6 +251,7 @@ class ProximityService : Service(), AimaBleClient.Listener {
     // ---------- 蓝牙芯片硬件过滤常驻扫描（广播 RSSI 预过滤，隔墙不连车） ----------
 
     private fun startHardwareScan(v: Vehicle) {
+        if (client?.getState() != AimaBleClient.STATE_DISCONNECTED) return
         if (hwScanning.get()) return
         val adapter = BluetoothAdapter.getDefaultAdapter() ?: return
         if (!adapter.isEnabled) {

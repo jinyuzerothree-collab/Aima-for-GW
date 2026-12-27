@@ -97,6 +97,8 @@ class AimaBleClient(
     // 通用流程控制
     private var handshakeSent = false
     private var mtuRequested = false
+    private var skipMtuOnce = false
+    private var refreshCacheOnce = false
     private val outQueue = ArrayDeque<WriteOp>()
     private var writing = false
 
@@ -142,6 +144,8 @@ class AimaBleClient(
         stopScan()
         closeGattQuietly()
         authRetryCount = 0
+        skipMtuOnce = false
+        refreshCacheOnce = false
         setState(STATE_CONNECTING, "连接中")
         trace("connectDevice direct mac=${device.address} keyLen=${v.key.length}")
         connectGattDevice(device)
@@ -161,6 +165,8 @@ class AimaBleClient(
         stopScan()
         closeGattQuietly()
         authRetryCount = 0
+        skipMtuOnce = false
+        refreshCacheOnce = false
         setState(STATE_CONNECTING, "搜索车辆中")
         trace("scanAndConnect mac=${v.mac} keyLen=${v.key.length} scanMode=$scanMode")
 
@@ -279,29 +285,29 @@ class AimaBleClient(
             trace("onConnectionStateChange state=$newState status=$status mac=${g.device?.address}")
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
-                    setState(STATE_CONNECTING, "发现服务")
+                    setState(STATE_CONNECTING, "初始化链路")
                     discoverTask?.let { main.removeCallbacks(it) }
                     val t = Runnable {
                         if (gatt === g && state == STATE_CONNECTING) {
-                            val ok = runCatching { g.discoverServices() }.getOrDefault(false)
-                            trace("discoverServices() -> $ok")
-                            if (!ok) {
-                                retryOrFail("服务发现启动失败")
+                            if (refreshCacheOnce) {
+                                refreshCacheOnce = false
+                                val refreshed = runCatching {
+                                    val m = g.javaClass.getMethod("refresh")
+                                    m.invoke(g) as? Boolean ?: false
+                                }.getOrDefault(false)
+                                trace("gatt.refresh() -> $refreshed")
+                            }
+                            if (skipMtuOnce) {
+                                trace("skipMtuOnce=true, discoverServices directly")
+                                startDiscoverServices(g)
                             } else {
-                                discoverTimeoutTask?.let { main.removeCallbacks(it) }
-                                val dt = Runnable {
-                                    if (gatt === g && state == STATE_CONNECTING && protoMode == MODE_UNKNOWN) {
-                                        trace("discoverServices timeout", warn = true)
-                                        retryOrFail("服务发现超时")
-                                    }
-                                }
-                                discoverTimeoutTask = dt
-                                main.postDelayed(dt, 6000)
+                                // 对齐官方爱玛 App 顺序：先 requestMtu(517) → 等 DLE(27=>251) 稳定 → 再 discoverServices()
+                                requestMtuBeforeDiscover(g)
                             }
                         }
                     }
                     discoverTask = t
-                    main.postDelayed(t, 400)
+                    main.postDelayed(t, 250)
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     val wasConnecting = (state == STATE_CONNECTING)
@@ -329,14 +335,14 @@ class AimaBleClient(
             discoverTimeoutTask?.let { main.removeCallbacks(it) }; discoverTimeoutTask = null
             trace("onServicesDiscovered status=$status services=${g.services.size}")
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                setState(STATE_DISCONNECTED, "服务发现失败")
+                retryOrFail("服务发现失败")
                 return
             }
             pickCharacteristics(g)
             when (protoMode) {
                 MODE_AIMA_BLUE -> {
                     trace("protocol=AIMA_BLUE(0000FF78)")
-                    requestMtuThenSubscribe(g)
+                    startAimaBlueSubscriptions(g)
                 }
                 MODE_ADB_V2 -> {
                     trace("protocol=ADB_V2(adb1/adb2)")
@@ -357,14 +363,14 @@ class AimaBleClient(
             if (status == BluetoothGatt.GATT_SUCCESS && mtu > 23) {
                 negotiatedMtu = mtu
             }
-            if (protoMode == MODE_AIMA_BLUE) {
-                // 留 180ms 避开车端 TBOX 连接参数更新窗口，防止 9ms 紧跟 writeDescriptor 触发 HCI 0x24(status=36) 踢断
+            if (protoMode == MODE_UNKNOWN) {
+                // 等 400ms 让三星 BLE 栈自动触发的 LE Data Length Extension (27=>251) 彻底完成再查服务
                 main.postDelayed({
-                    if (gatt === g && !handshakeSent && state == STATE_CONNECTING) {
-                        startAimaBlueSubscriptions(g)
+                    if (gatt === g && state == STATE_CONNECTING && protoMode == MODE_UNKNOWN) {
+                        startDiscoverServices(g)
                     }
-                }, 180)
-            } else {
+                }, 400)
+            } else if (protoMode == MODE_ADB_V2) {
                 sendAdbV2Handshake()
             }
         }
@@ -438,20 +444,39 @@ class AimaBleClient(
 
     // ==================== MTU & 订阅流程 ====================
 
-    private fun requestMtuThenSubscribe(g: BluetoothGatt) {
+    private fun startDiscoverServices(g: BluetoothGatt) {
+        setState(STATE_CONNECTING, "发现服务")
+        val ok = runCatching { g.discoverServices() }.getOrDefault(false)
+        trace("discoverServices() -> $ok")
+        if (!ok) {
+            retryOrFail("服务发现启动失败")
+            return
+        }
+        discoverTimeoutTask?.let { main.removeCallbacks(it) }
+        val dt = Runnable {
+            if (gatt === g && state == STATE_CONNECTING && protoMode == MODE_UNKNOWN) {
+                trace("discoverServices timeout", warn = true)
+                retryOrFail("服务发现超时")
+            }
+        }
+        discoverTimeoutTask = dt
+        main.postDelayed(dt, 6000)
+    }
+
+    private fun requestMtuBeforeDiscover(g: BluetoothGatt) {
         if (mtuRequested) return
         mtuRequested = true
         val ok = runCatching { g.requestMtu(TARGET_MTU) }.getOrDefault(false)
         trace("requestMtu($TARGET_MTU) -> $ok")
         if (!ok) {
-            startAimaBlueSubscriptions(g)
+            startDiscoverServices(g)
             return
         }
         mtuTimeoutTask?.let { main.removeCallbacks(it) }
         val fallback = Runnable {
-            if (gatt === g && subscribeQueue.isEmpty() && !handshakeSent) {
-                trace("onMtuChanged timeout, proceed subscribe", warn = true)
-                startAimaBlueSubscriptions(g)
+            if (gatt === g && state == STATE_CONNECTING && protoMode == MODE_UNKNOWN) {
+                trace("onMtuChanged timeout, proceed discoverServices", warn = true)
+                startDiscoverServices(g)
             }
         }
         mtuTimeoutTask = fallback
@@ -573,9 +598,14 @@ class AimaBleClient(
         val v = vehicle
         if (v != null && authRetryCount < 1) {
             authRetryCount++
-            // 遇 status=36/133 给车端 TBOX 和手表蓝牙栈留足 3.5s 恢复窗口，避免狂连陷入死循环
-            val delayMs = if (reason.contains("36") || reason.contains("133")) 3500L else 800L
-            trace("auto retry connect once after: $reason (delay=${delayMs}ms)", warn = true)
+            val isLmpErr = reason.contains("36") || reason.contains("133")
+            if (isLmpErr) {
+                // 遇 HCI 0x24 (LMP_PDU_NOT_ALLOWED / status=36)：重连时跳过 requestMtu(517) 防触发 DLE(27=>251) 并刷新 GATT 缓存
+                skipMtuOnce = true
+                refreshCacheOnce = true
+            }
+            val delayMs = if (isLmpErr) 2500L else 800L
+            trace("auto retry connect once after: $reason (delay=${delayMs}ms skipMtu=$skipMtuOnce)", warn = true)
             closeGattQuietly()
             setState(STATE_CONNECTING, "重连中")
             main.postDelayed({
